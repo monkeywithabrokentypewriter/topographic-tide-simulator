@@ -17,9 +17,6 @@ export interface InspectionPoint {
   depthM: number;
   wetState: 0 | 1 | 2;
   inIntertidalZone: boolean;
-  flowSpeedMs: number;
-  flowDirDeg: number | null;
-  flowCardinal: string | null;
 }
 
 export function formatElev(meters: number, units: UnitSystem, signed = true): string {
@@ -33,19 +30,6 @@ export function formatDepth(meters: number, units: UnitSystem): string {
   const val = Math.max(0, units === 'imperial' ? meters * 3.28084 : meters);
   const suffix = units === 'imperial' ? 'ft' : 'm';
   return `${val.toFixed(units === 'imperial' ? 1 : 2)} ${suffix}`;
-}
-
-export function formatSpeed(ms: number, units: UnitSystem): string {
-  if (units === 'imperial') {
-    return `${(ms * 1.94384).toFixed(2)} kt`;
-  }
-  return `${ms.toFixed(2)} m/s`;
-}
-
-function compassDirection(deg: number): string {
-  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-  const idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
-  return dirs[idx];
 }
 
 export function sampleInspectionPoint(
@@ -68,21 +52,6 @@ export function sampleInspectionPoint(
   const wetState = (snapshot ? snapshot.wetMask[idx] : 0) as 0 | 1 | 2;
   const inIntertidalZone = elevationM >= minCycleTideM - 0.1 && elevationM <= maxCycleTideM + 0.1;
 
-  let flowSpeedMs = 0;
-  let flowDirDeg: number | null = null;
-  let flowCardinal: string | null = null;
-
-  if (snapshot && snapshot.velocityU && snapshot.velocityV && depthM > 0.02) {
-    const u = snapshot.velocityU[idx];
-    const v = snapshot.velocityV[idx];
-    flowSpeedMs = Math.hypot(u, v);
-    if (flowSpeedMs > 0.015) {
-      const deg = ((Math.atan2(u, v) * 180) / Math.PI + 360) % 360;
-      flowDirDeg = deg;
-      flowCardinal = compassDirection(deg);
-    }
-  }
-
   const { lat, lon } = normToLatLon(clampedX, clampedY, dem.geoBounds);
 
   return {
@@ -99,8 +68,5 @@ export function sampleInspectionPoint(
     depthM,
     wetState,
     inIntertidalZone,
-    flowSpeedMs,
-    flowDirDeg,
-    flowCardinal,
   };
 }

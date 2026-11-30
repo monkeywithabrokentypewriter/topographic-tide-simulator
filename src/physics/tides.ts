@@ -53,22 +53,31 @@ export interface TideCycleScan {
 
 /**
  * Compute single-body equilibrium tidal elevation contribution (meters)
- * from hour angle H, declination delta, site latitude, and tidal potential weight W = M / r^3.
+ * from hour angle H, declination delta, site latitude phi, tidal potential weight W = M / r^3,
+ * and orbital time-mean zonal potential <W * (3 sin^2(delta) - 1)>.
  *
- * Uses the Laplace equilibrium tide spherical harmonic decomposition:
- *   h_k = A0 * W_k * [ cos^2(delta) cos(2H) + 0.58 * sin(2 lat) sin(2 delta) cos(H) ]
+ * Uses the complete degree-2 Laplace equilibrium tide spherical harmonic expansion,
+ * normalized so A0 is the equatorial semidiurnal amplitude at delta = 0, W = 1:
+ *   h_k = A0 * [ W * cos^2(phi) * cos^2(delta) * cos(2H)
+ *              + W * sin(2 phi) * sin(2 delta) * cos(H)
+ *              + (1/3) * (3 sin^2(phi) - 1) * (W * (3 sin^2(delta) - 1) - zonalMean) ]
  */
 function bodyTideContribution(
   weight: number,
+  zonalMean: number,
   hourAngleRad: number,
   declinationRad: number,
   baseAmplitudeM: number,
-  sin2Lat: number
+  cos2Lat: number,
+  sin2Lat: number,
+  zonalLatFactor: number
 ): number {
   const cosDec = Math.cos(declinationRad);
-  const semidiurnal = cosDec * cosDec * Math.cos(2 * hourAngleRad);
-  const diurnal = 0.58 * sin2Lat * Math.sin(2 * declinationRad) * Math.cos(hourAngleRad);
-  return baseAmplitudeM * weight * (semidiurnal + diurnal);
+  const sinDec = Math.sin(declinationRad);
+  const semidiurnal = weight * cos2Lat * cosDec * cosDec * Math.cos(2 * hourAngleRad);
+  const diurnal = weight * sin2Lat * Math.sin(2 * declinationRad) * Math.cos(hourAngleRad);
+  const zonal = zonalLatFactor * (weight * (3 * sinDec * sinDec - 1) - zonalMean);
+  return baseAmplitudeM * (semidiurnal + diurnal + zonal);
 }
 
 /**
@@ -96,46 +105,62 @@ export function evaluateTideHeight(
 } {
   const state = precomputedState ?? evaluateOrbitalSystem(config, timeHours);
   const A0 = config.moon1BaseAmplitudeM;
-  const latRad = ((config.siteLatitudeDeg ?? 38) * Math.PI) / 180;
+  const latRad = ((config.siteLatitudeDeg ?? 40.685) * Math.PI) / 180;
+  const cosLat = Math.cos(latRad);
+  const sinLat = Math.sin(latRad);
+  const cos2Lat = cosLat * cosLat;
   const sin2Lat = Math.sin(2 * latRad);
+  const zonalLatFactor = (3 * sinLat * sinLat - 1) / 3;
 
   // Gentle realistic coastal tidal wave phase gradient across ~25 km domain (~8 deg)
   const spatialPhaseRad = (xNorm - 0.5) * 0.14 + (yNorm - 0.5) * 0.05;
 
-  const h1Angle = state.earthRotationRad + spatialPhaseRad - state.moon1.angleRad;
-  const h2Angle = state.earthRotationRad + spatialPhaseRad - state.moon2.angleRad;
+  const h1Angle = state.earthRotationRad + spatialPhaseRad - state.moon1.rightAscensionRad;
+  const h2Angle = state.earthRotationRad + spatialPhaseRad - state.moon2.rightAscensionRad;
 
   const moon1M = bodyTideContribution(
     state.moon1.effectiveTidalWeight,
+    state.moon1.effectiveZonalMean,
     h1Angle,
     state.moon1.declinationRad,
     A0,
-    sin2Lat
+    cos2Lat,
+    sin2Lat,
+    zonalLatFactor
   );
   const moon2M = bodyTideContribution(
     state.moon2.effectiveTidalWeight,
+    state.moon2.effectiveZonalMean,
     h2Angle,
     state.moon2.declinationRad,
     A0,
-    sin2Lat
+    cos2Lat,
+    sin2Lat,
+    zonalLatFactor
   );
   const moon2RawM = bodyTideContribution(
     state.moon2.rawTidalWeight,
+    state.moon2.rawZonalMean,
     h2Angle,
     state.moon2.declinationRad,
     A0,
-    sin2Lat
+    cos2Lat,
+    sin2Lat,
+    zonalLatFactor
   );
 
   let sunM = 0;
   if (state.sun) {
-    const hSunAngle = state.earthRotationRad + spatialPhaseRad - state.sun.angleRad;
+    const hSunAngle = state.earthRotationRad + spatialPhaseRad - state.sun.rightAscensionRad;
     sunM = bodyTideContribution(
       state.sun.effectiveTidalWeight,
+      state.sun.effectiveZonalMean,
       hSunAngle,
       state.sun.declinationRad,
       A0,
-      sin2Lat
+      cos2Lat,
+      sin2Lat,
+      zonalLatFactor
     );
   }
 
@@ -147,13 +172,14 @@ export function evaluateTideHeight(
 
 /**
  * Determine an informative scan duration in hours covering at least one full
- * beat/synodic & orbital cycle so all 4 tide regimes appear cleanly.
+ * beat/synodic & orbital cycle (including both polar and equatorial passes)
+ * so all 4 tide regimes appear cleanly.
  */
 export function computeRecommendedWindowHours(config: OrbitalSystemConfig): number {
   const probe = evaluateOrbitalSystem(config, 0);
   const targetDays = Math.max(
-    16,
-    Math.min(42, Math.max(probe.beatPeriodDays * 2.1, probe.moon2.periodDays * 1.15))
+    18,
+    Math.min(48, Math.max(probe.beatPeriodDays * 2.1, probe.moon2.periodDays * 1.1))
   );
   return Math.round(targetDays) * 24;
 }
@@ -202,7 +228,6 @@ export function scanTideRegimes(
       moon2Distance: res.state.moon2.distance,
     };
 
-    // Prefer interior extrema (skip first 4 hours so hydrodynamic warm-start has runway)
     if (res.tideM > maxTideM) {
       maxTideM = res.tideM;
       peakHighIdx = i;
@@ -300,6 +325,22 @@ export function scanTideRegimes(
       bestAsymmetryM = highDiff;
       // Jump to the higher of the asymmetric pair so the inequality is immediately striking
       asymmetricIdx = hA.value >= hB.value ? hA.index : hB.index;
+    }
+  }
+
+  // Fallback for strongly diurnal or high-latitude polar regimes (1 peak per ~24-28h)
+  if (bestAsymmetryScore < 0 && highs.length >= 2) {
+    for (let i = 0; i < highs.length - 1; i++) {
+      const hA = highs[i];
+      const hB = highs[i + 1];
+      const dt = hB.timeHours - hA.timeHours;
+      if (dt < 18 || dt > 30) continue;
+      const diff = Math.abs(hA.value - hB.value);
+      if (diff > bestAsymmetryScore) {
+        bestAsymmetryScore = diff;
+        bestAsymmetryM = diff;
+        asymmetricIdx = hA.value >= hB.value ? hA.index : hB.index;
+      }
     }
   }
 

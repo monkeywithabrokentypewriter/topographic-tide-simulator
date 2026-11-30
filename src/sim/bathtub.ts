@@ -18,10 +18,6 @@ export interface SimulationFieldSnapshot {
   waterSurface: Float32Array;
   /** Local water depth max(0, eta - z) in meters */
   depth: Float32Array;
-  /** Eastward depth-averaged velocity u (m/s), null in bathtub mode */
-  velocityU: Float32Array | null;
-  /** Northward depth-averaged velocity v (m/s), null in bathtub mode */
-  velocityV: Float32Array | null;
   /** Wet/dry/isolated mask: 0 = dry, 1 = wet, 2 = isolated depression */
   wetMask: Uint8Array;
   /** Summary metrics for UI telemetry */
@@ -29,20 +25,11 @@ export interface SimulationFieldSnapshot {
 }
 
 export interface SolverTelemetry {
-  mode: 'bathtub' | 'hydrodynamic';
   gridWidth: number;
   gridHeight: number;
   cellSizeM: number;
-  /** Effective time step in seconds (0 for instantaneous equilibrium bathtub) */
-  dtSeconds: number;
   /** Open-ocean reference water elevation (m) */
   oceanLevelM: number;
-  /** Inner estuary/lagoon probe water elevation (m) */
-  innerProbeLevelM: number;
-  /** Hydrodynamic head difference (inner - ocean) in meters (0 in bathtub) */
-  headDifferenceM: number;
-  /** Estimated phase lag in minutes (0 in bathtub) */
-  lagMinutes: number;
   /** Fraction of grid cells currently wet [0, 100] */
   floodedPct: number;
   /** Fraction of above-MSL land cells (z > 0.25m) currently inundated [0, 100] */
@@ -51,14 +38,10 @@ export interface SolverTelemetry {
   floodedLandKm2: number;
   /** Max water depth across flooded cells (m) */
   maxDepthM: number;
-  /** Max flow speed |u| across domain (m/s), 0 in bathtub */
-  maxSpeedMs: number;
   /** Number of inland cells below sea level protected by ridges */
   isolatedBasinCells: number;
   /** Computation time of last update (ms) */
   computeMs: number;
-  /** Worker status message */
-  status: 'ready' | 'warming' | 'running';
 }
 
 export class BathtubSolver {
@@ -219,40 +202,25 @@ export class BathtubSolver {
     const oceanIdx =
       Math.round(dem.oceanRefNorm.y * (height - 1)) * width +
       Math.round(dem.oceanRefNorm.x * (width - 1));
-    const innerIdx =
-      Math.round(dem.innerProbeNorm.y * (height - 1)) * width +
-      Math.round(dem.innerProbeNorm.x * (width - 1));
-
     const oceanLevelM = targetLevel[oceanIdx];
-    const innerProbeLevelM =
-      wetMask[innerIdx] === 1 ? waterSurface[innerIdx] : targetLevel[innerIdx];
 
     return {
       width,
       height,
       waterSurface,
       depth,
-      velocityU: null,
-      velocityV: null,
       wetMask,
       stats: {
-        mode: 'bathtub',
         gridWidth: width,
         gridHeight: height,
         cellSizeM: dem.cellSizeM,
-        dtSeconds: 0,
         oceanLevelM,
-        innerProbeLevelM,
-        headDifferenceM: innerProbeLevelM - oceanLevelM,
-        lagMinutes: 0,
         floodedPct: (wetCount / n) * 100,
         landFloodedPct: totalLandCells > 0 ? (floodedLandCells / totalLandCells) * 100 : 0,
         floodedLandKm2: floodedLandCells * (dem.cellSizeM / 1000) * (dem.cellSizeM / 1000),
         maxDepthM,
-        maxSpeedMs: 0,
         isolatedBasinCells,
         computeMs: performance.now() - t0,
-        status: 'ready',
       },
     };
   }

@@ -28,7 +28,6 @@ import {
   BathtubSolver,
   type SimulationFieldSnapshot,
 } from './sim/bathtub.ts';
-import { HydrodynamicWorkerClient } from './sim/hydrodynamic.ts';
 import {
   StreetMapViewport,
   type BasemapStyle,
@@ -39,7 +38,7 @@ import {
   type InspectionPoint,
   type UnitSystem,
 } from './render/inspection.ts';
-import { ControlsPanel, type SolverMode } from './ui/ControlsPanel.tsx';
+import { ControlsPanel } from './ui/ControlsPanel.tsx';
 import { TimelineBar } from './ui/TimelineBar.tsx';
 import { InspectorOverlay } from './ui/InspectorOverlay.tsx';
 
@@ -65,7 +64,6 @@ export const App: React.FC = () => {
     moon1BaseAmplitudeM: INITIAL_METRO_VIEW.moon1BaseAmplitudeM,
     siteLatitudeDeg: INITIAL_METRO_VIEW.lat,
   }));
-  const [solverMode, setSolverMode] = useState<SolverMode>('bathtub');
   const [units, setUnits] = useState<UnitSystem>('imperial');
 
   // 2D street map layer state (Light Streets default)
@@ -74,7 +72,6 @@ export const App: React.FC = () => {
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [showFloodEdge, setShowFloodEdge] = useState<boolean>(true);
   const [showContours, setShowContours] = useState<boolean>(false);
-  const [showFlowArrows, setShowFlowArrows] = useState<boolean>(true);
 
   const cycleScan = useMemo(() => scanTideRegimes(orbitalConfig), [orbitalConfig]);
 
@@ -115,23 +112,12 @@ export const App: React.FC = () => {
   );
 
   const [bathtubSolver] = useState<BathtubSolver>(() => new BathtubSolver());
-  const [hydroSnapshot, setHydroSnapshot] = useState<SimulationFieldSnapshot | null>(null);
-  const [hydroPreviewOverride, setHydroPreviewOverride] = useState<boolean>(false);
-  const [hydroBusy, setHydroBusy] = useState<boolean>(false);
 
-  const bathtubSnapshot = useMemo<SimulationFieldSnapshot | null>(() => {
-    if (solverMode === 'bathtub' || hydroPreviewOverride || !hydroSnapshot) {
-      return bathtubSolver.solve(dem, orbitalConfig, timeHours);
-    }
-    return null;
-  }, [bathtubSolver, dem, hydroPreviewOverride, hydroSnapshot, orbitalConfig, solverMode, timeHours]);
+  const snapshot = useMemo<SimulationFieldSnapshot>(
+    () => bathtubSolver.solve(dem, orbitalConfig, timeHours),
+    [bathtubSolver, dem, orbitalConfig, timeHours]
+  );
 
-  const snapshot: SimulationFieldSnapshot =
-    solverMode === 'hydrodynamic' && !hydroPreviewOverride && hydroSnapshot
-      ? hydroSnapshot
-      : (bathtubSnapshot ?? bathtubSolver.solve(dem, orbitalConfig, timeHours));
-
-  const solverModeRef = useRef(solverMode);
   const demRef = useRef(dem);
   const orbitalConfigRef = useRef(orbitalConfig);
   const timeHoursRef = useRef(timeHours);
@@ -139,7 +125,6 @@ export const App: React.FC = () => {
   const speedRef = useRef(speedHoursPerSec);
 
   useEffect(() => {
-    solverModeRef.current = solverMode;
     demRef.current = dem;
     activeLabelRef.current = activeLabel;
     orbitalConfigRef.current = orbitalConfig;
@@ -147,7 +132,6 @@ export const App: React.FC = () => {
     windowHoursRef.current = cycleScan.windowHours;
     speedRef.current = speedHoursPerSec;
   }, [
-    solverMode,
     dem,
     activeLabel,
     orbitalConfig,
@@ -155,53 +139,6 @@ export const App: React.FC = () => {
     cycleScan.windowHours,
     speedHoursPerSec,
   ]);
-
-  const workerClientRef = useRef<HydrodynamicWorkerClient | null>(null);
-
-  useEffect(() => {
-    const client = new HydrodynamicWorkerClient(
-      (nextSnap) => {
-        if (solverModeRef.current === 'hydrodynamic') {
-          setHydroPreviewOverride(false);
-          setHydroSnapshot(nextSnap);
-        }
-      },
-      (busy) => setHydroBusy(busy)
-    );
-    client.setDem(demRef.current);
-    workerClientRef.current = client;
-
-    return () => {
-      client.dispose();
-      workerClientRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    workerClientRef.current?.setDem(dem);
-    if (solverModeRef.current === 'hydrodynamic') {
-      workerClientRef.current?.requestWarmStart(orbitalConfigRef.current, timeHoursRef.current, 1.5);
-    }
-  }, [dem]);
-
-  const handleSolverModeChange = useCallback((nextMode: SolverMode) => {
-    setSolverMode(nextMode);
-    if (nextMode === 'bathtub') {
-      setHydroBusy(false);
-      setHydroPreviewOverride(false);
-    } else {
-      setHydroPreviewOverride(false);
-      workerClientRef.current?.requestWarmStart(orbitalConfigRef.current, timeHoursRef.current, 1.6);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (solverMode !== 'hydrodynamic') return;
-    const timer = window.setTimeout(() => {
-      workerClientRef.current?.requestWarmStart(orbitalConfig, timeHoursRef.current, 1.4);
-    }, 90);
-    return () => window.clearTimeout(timer);
-  }, [orbitalConfig, solverMode, lockedRegime]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -216,21 +153,11 @@ export const App: React.FC = () => {
 
       let nextT = timeHoursRef.current + dtSec * speedRef.current;
       const maxT = windowHoursRef.current;
-      let wrapped = false;
       if (nextT >= maxT) {
         nextT = nextT % maxT;
-        wrapped = true;
       }
       timeHoursRef.current = nextT;
       setRawTimeHours(nextT);
-
-      if (solverModeRef.current === 'hydrodynamic') {
-        if (wrapped) {
-          workerClientRef.current?.requestWarmStart(orbitalConfigRef.current, nextT, 1.2);
-        } else {
-          workerClientRef.current?.requestStep(orbitalConfigRef.current, nextT);
-        }
-      }
     };
 
     rafId = requestAnimationFrame(tick);
@@ -247,20 +174,11 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  const handleScrubTime = useCallback((nextTime: number, isFinal = true) => {
+  const handleScrubTime = useCallback((nextTime: number) => {
     const clamped = Math.max(0, Math.min(windowHoursRef.current, nextTime));
     setLockedRegime(null);
     timeHoursRef.current = clamped;
     setRawTimeHours(clamped);
-
-    if (solverModeRef.current === 'hydrodynamic') {
-      if (isFinal) {
-        setHydroPreviewOverride(false);
-        workerClientRef.current?.requestWarmStart(orbitalConfigRef.current, clamped, 1.6);
-      } else {
-        setHydroPreviewOverride(true);
-      }
-    }
   }, []);
 
   const handleSelectRegime = useCallback((marker: TideRegimeMarker) => {
@@ -268,11 +186,6 @@ export const App: React.FC = () => {
     setLockedRegime(marker.id);
     timeHoursRef.current = marker.timeHours;
     setRawTimeHours(marker.timeHours);
-
-    if (solverModeRef.current === 'hydrodynamic') {
-      setHydroPreviewOverride(false);
-      workerClientRef.current?.requestWarmStart(orbitalConfigRef.current, marker.timeHours, 1.8);
-    }
   }, []);
 
   const handleMoon2Change = useCallback((patch: Partial<Moon2Config>) => {
@@ -434,10 +347,6 @@ export const App: React.FC = () => {
   return (
     <div className="app-shell">
       <ControlsPanel
-        solverMode={solverMode}
-        onSolverModeChange={handleSolverModeChange}
-        telemetry={snapshot?.stats ?? null}
-        hydroBusy={hydroBusy}
         orbitalConfig={orbitalConfig}
         orbitalState={orbitalState}
         onMoon2Change={handleMoon2Change}
@@ -454,8 +363,6 @@ export const App: React.FC = () => {
         onToggleFloodEdge={() => setShowFloodEdge((v) => !v)}
         showContours={showContours}
         onToggleContours={() => setShowContours((v) => !v)}
-        showFlowArrows={showFlowArrows}
-        onToggleFlowArrows={() => setShowFlowArrows((v) => !v)}
       />
 
       <main className="stage-column">
@@ -468,7 +375,6 @@ export const App: React.FC = () => {
             showLabels={showLabels}
             showContours={showContours}
             showFloodEdge={showFloodEdge}
-            showFlowArrows={showFlowArrows}
             tilesLoading={tilesLoading}
             minCycleTideM={cycleScan.minTideM}
             maxCycleTideM={cycleScan.maxTideM}
@@ -483,7 +389,6 @@ export const App: React.FC = () => {
             snapshot={snapshot}
             hoverPoint={hoverPoint}
             pinnedPoint={pinnedPoint}
-            solverMode={solverMode}
             units={units}
             onUnitsChange={setUnits}
             onPinCoords={handlePinNormCoords}

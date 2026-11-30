@@ -33,9 +33,9 @@ export interface DemGrid {
   openEdges: OceanBoundaryMask;
   /** True when at least one outer edge connects to sea-level ocean/tidal water */
   hasCoastline: boolean;
-  /** Reference open-ocean cell (normalized [0,1]) for comparing lag */
+  /** Reference open-ocean cell (normalized [0,1]) */
   oceanRefNorm: { x: number; y: number };
-  /** Reference inner-harbor/bay cell (normalized [0,1]) for measuring hydrodynamic lag */
+  /** Reference inner-harbor/bay cell (normalized [0,1]) */
   innerProbeNorm: { x: number; y: number };
   /** Elevation source provenance */
   source: DemSourceKind;

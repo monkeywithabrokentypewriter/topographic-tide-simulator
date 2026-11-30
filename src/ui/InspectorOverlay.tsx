@@ -3,7 +3,6 @@ import {
   Crosshair,
   Loader2,
   MapPin,
-  Navigation,
   Pin,
   Search,
   X,
@@ -14,18 +13,15 @@ import type { SimulationFieldSnapshot } from '../sim/bathtub.ts';
 import {
   formatDepth,
   formatElev,
-  formatSpeed,
   type InspectionPoint,
   type UnitSystem,
 } from '../render/inspection.ts';
-import type { SolverMode } from './ControlsPanel.tsx';
 
 export interface InspectorOverlayProps {
   dem: DemGrid;
   snapshot: SimulationFieldSnapshot | null;
   hoverPoint: InspectionPoint | null;
   pinnedPoint: InspectionPoint | null;
-  solverMode: SolverMode;
   units: UnitSystem;
   onUnitsChange: (units: UnitSystem) => void;
   onPinCoords: (coords: { normX: number; normY: number } | null) => void;
@@ -59,7 +55,6 @@ export const InspectorOverlay: React.FC<InspectorOverlayProps> = ({
   snapshot,
   hoverPoint,
   pinnedPoint,
-  solverMode,
   units,
   onUnitsChange,
   onPinCoords,
@@ -200,7 +195,7 @@ export const InspectorOverlay: React.FC<InspectorOverlayProps> = ({
               if (results.length > 0 || noResults) setDropdownOpen(true);
             }}
             onChange={(e) => handleQueryChange(e.target.value)}
-            placeholder="Search any coastal city (e.g. Miami, Tokyo, London)…"
+            placeholder="Search any coastal city (e.g. Miami, Tokyo, Tromsø)…"
             aria-label="Search for any city to explore tides"
             autoComplete="off"
           />
@@ -261,7 +256,7 @@ export const InspectorOverlay: React.FC<InspectorOverlayProps> = ({
                   {floodedAreaStr} ({landFloodedPct.toFixed(1)}%)
                 </strong>
               </span>
-              {solverMode === 'bathtub' && isolatedCells > 0 && (
+              {isolatedCells > 0 && (
                 <span>
                   Protected <strong>{isolatedCells} cells</strong>
                 </span>
@@ -341,36 +336,11 @@ export const InspectorOverlay: React.FC<InspectorOverlayProps> = ({
                 <strong>{formatDepth(activePoint.depthM, units)}</strong>
               </div>
             </div>
-
-            {solverMode === 'hydrodynamic' && (
-              <div className="inspector-flow-row">
-                <span className="flow-label">Depth-Avg Flow</span>
-                {activePoint.depthM > 0.02 && activePoint.flowDirDeg !== null ? (
-                  <span className="flow-value">
-                    <Navigation
-                      size={13}
-                      style={{
-                        transform: `rotate(${activePoint.flowDirDeg}deg)`,
-                        display: 'inline-block',
-                      }}
-                    />
-                    <strong>{formatSpeed(activePoint.flowSpeedMs, units)}</strong>
-                    <em>
-                      {Math.round(activePoint.flowDirDeg)}° {activePoint.flowCardinal}
-                    </em>
-                  </span>
-                ) : (
-                  <span className="flow-value muted">
-                    {formatSpeed(0, units)} (slack / dry)
-                  </span>
-                )}
-              </div>
-            )}
           </div>
         ) : (
           <p className="inspector-empty">
             Scroll &amp; zoom anywhere along a coast. Hover or click any street to inspect ground
-            elevation, flood depth, and tidal currents.
+            elevation and flood depth.
           </p>
         )}
       </div>
@@ -384,18 +354,8 @@ export const InspectorOverlay: React.FC<InspectorOverlayProps> = ({
         </div>
         <div className="legend-footnote">
           <span className="swatch-flat" /> Exposed tidal flat
-          {solverMode === 'bathtub' ? (
-            <>
-              {' · '}
-              <span className="swatch-basin" /> Levee-protected
-            </>
-          ) : (
-            <>
-              {' · '}
-              <span className="swatch-gauge ocean" /> Ocean ·{' '}
-              <span className="swatch-gauge inner" /> Harbor
-            </>
-          )}
+          {' · '}
+          <span className="swatch-basin" /> Levee-protected
         </div>
       </div>
     </>

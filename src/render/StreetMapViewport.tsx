@@ -26,7 +26,6 @@ export interface StreetMapViewportProps {
   showLabels: boolean;
   showContours: boolean;
   showFloodEdge: boolean;
-  showFlowArrows: boolean;
   tilesLoading: boolean;
   minCycleTideM: number;
   maxCycleTideM: number;
@@ -83,7 +82,6 @@ export const StreetMapViewport: React.FC<StreetMapViewportProps> = ({
   showLabels,
   showContours,
   showFloodEdge,
-  showFlowArrows,
   tilesLoading,
   minCycleTideM,
   maxCycleTideM,
@@ -99,13 +97,8 @@ export const StreetMapViewport: React.FC<StreetMapViewportProps> = ({
   const baseTileRef = useRef<L.TileLayer | null>(null);
   const labelTileRef = useRef<L.TileLayer | null>(null);
   const floodCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const flowCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pinMarkerRef = useRef<L.Marker | null>(null);
-  const gaugeMarkersRef = useRef<{ ocean: L.CircleMarker | null; inner: L.CircleMarker | null }>({
-    ocean: null,
-    inner: null,
-  });
   const lastFlyNonceRef = useRef<number>(0);
   const moveDebounceRef = useRef<number | null>(null);
 
@@ -116,7 +109,6 @@ export const StreetMapViewport: React.FC<StreetMapViewportProps> = ({
     waterOpacity,
     showContours,
     showFloodEdge,
-    showFlowArrows,
     minCycleTideM,
     maxCycleTideM,
     onViewportChange,
@@ -132,7 +124,6 @@ export const StreetMapViewport: React.FC<StreetMapViewportProps> = ({
       waterOpacity,
       showContours,
       showFloodEdge,
-      showFlowArrows,
       minCycleTideM,
       maxCycleTideM,
       onViewportChange,
@@ -146,7 +137,6 @@ export const StreetMapViewport: React.FC<StreetMapViewportProps> = ({
     waterOpacity,
     showContours,
     showFloodEdge,
-    showFlowArrows,
     minCycleTideM,
     maxCycleTideM,
     onViewportChange,
@@ -297,16 +287,14 @@ export const StreetMapViewport: React.FC<StreetMapViewportProps> = ({
     return off;
   }, []);
 
-  /** Position and draw both the flood overlay canvas and screen-space hydrodynamic flow arrows */
+  /** Position and draw the georeferenced flood overlay canvas */
   const repositionAndDrawOverlays = useCallback(() => {
     const map = mapRef.current;
     const floodCanvas = floodCanvasRef.current;
-    const flowCanvas = flowCanvasRef.current;
     const off = offscreenCanvasRef.current;
-    if (!map || !floodCanvas || !flowCanvas) return;
+    if (!map || !floodCanvas) return;
 
-    const { dem: curDem, snapshot: curSnap, showFlowArrows: curArrows, basemap: curBase } =
-      stateRef.current;
+    const { dem: curDem } = stateRef.current;
     const { minLat, maxLat, minLon, maxLon } = curDem.geoBounds;
 
     const topLeft = map.latLngToLayerPoint([maxLat, minLon]);
@@ -331,85 +319,6 @@ export const StreetMapViewport: React.FC<StreetMapViewportProps> = ({
       fctx.imageSmoothingEnabled = true;
       fctx.drawImage(off, 0, 0, drawW, drawH);
     }
-
-    const mapSize = map.getSize();
-    const origin = map.containerPointToLayerPoint([0, 0]);
-    L.DomUtil.setPosition(flowCanvas, origin);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const cw = Math.max(1, mapSize.x);
-    const ch = Math.max(1, mapSize.y);
-    flowCanvas.style.width = `${cw}px`;
-    flowCanvas.style.height = `${ch}px`;
-    if (flowCanvas.width !== Math.round(cw * dpr) || flowCanvas.height !== Math.round(ch * dpr)) {
-      flowCanvas.width = Math.round(cw * dpr);
-      flowCanvas.height = Math.round(ch * dpr);
-    }
-
-    const vctx = flowCanvas.getContext('2d');
-    if (!vctx) return;
-    vctx.save();
-    vctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    vctx.clearRect(0, 0, cw, ch);
-
-    if (curArrows && curSnap?.velocityU && curSnap?.velocityV) {
-      const uArr = curSnap.velocityU;
-      const vArr = curSnap.velocityV;
-      const dArr = curSnap.depth;
-      const spacingPx = 38;
-      const isLight = curBase === 'light';
-
-      for (let sy = spacingPx * 0.5; sy < ch; sy += spacingPx) {
-        for (let sx = spacingPx * 0.5; sx < cw; sx += spacingPx) {
-          const ll = map.containerPointToLatLng([sx, sy]);
-          const { normX, normY } = latLonToNorm(ll.lat, ll.lng, curDem.geoBounds);
-          if (normX < 0 || normX > 1 || normY < 0 || normY > 1) continue;
-
-          const gx = Math.min(curDem.width - 1, Math.max(0, Math.round(normX * (curDem.width - 1))));
-          const gy = Math.min(
-            curDem.height - 1,
-            Math.max(0, Math.round(normY * (curDem.height - 1)))
-          );
-          const idx = gy * curDem.width + gx;
-          if (dArr[idx] <= 0.08) continue;
-
-          const uc = uArr[idx];
-          const vc = vArr[idx];
-          const spd = Math.hypot(uc, vc);
-          if (spd < 0.05) continue;
-
-          const len = Math.min(20, 7 + spd * 6.5);
-          const ang = Math.atan2(-vc, uc);
-          const fast = clamp01(spd / 2.0);
-          const stroke = isLight
-            ? fast > 0.55
-              ? '#b45309'
-              : '#0b4f6c'
-            : fast > 0.55
-              ? '#f4c66a'
-              : '#79efe6';
-
-          vctx.save();
-          vctx.translate(sx, sy);
-          vctx.rotate(ang);
-          vctx.strokeStyle = stroke;
-          vctx.fillStyle = stroke;
-          vctx.lineWidth = 1.65;
-          vctx.beginPath();
-          vctx.moveTo(-len * 0.45, 0);
-          vctx.lineTo(len * 0.55, 0);
-          vctx.stroke();
-
-          vctx.beginPath();
-          vctx.moveTo(len * 0.7, 0);
-          vctx.lineTo(len * 0.22, -3.4);
-          vctx.lineTo(len * 0.22, 3.4);
-          vctx.closePath();
-          vctx.fill();
-          vctx.restore();
-        }
-      }
-    }
-    vctx.restore();
   }, []);
 
   // Initialize Leaflet 2D map centered on the larger New York City metro area
@@ -434,19 +343,10 @@ export const StreetMapViewport: React.FC<StreetMapViewportProps> = ({
     labelsPane.style.zIndex = '410';
     labelsPane.style.pointerEvents = 'none';
 
-    const flowPane = map.createPane('flowPane');
-    flowPane.style.zIndex = '430';
-    flowPane.style.pointerEvents = 'none';
-
     const floodCanvas = L.DomUtil.create('canvas', 'leaflet-flood-canvas', floodPane);
     floodCanvas.style.position = 'absolute';
     floodCanvas.style.pointerEvents = 'none';
     floodCanvasRef.current = floodCanvas;
-
-    const flowCanvas = L.DomUtil.create('canvas', 'leaflet-flow-canvas', flowPane);
-    flowCanvas.style.position = 'absolute';
-    flowCanvas.style.pointerEvents = 'none';
-    flowCanvasRef.current = flowCanvas;
 
     mapRef.current = map;
 
@@ -455,13 +355,6 @@ export const StreetMapViewport: React.FC<StreetMapViewportProps> = ({
     map.on('zoomend', handleRedraw);
     map.on('viewreset', handleRedraw);
     map.on('resize', handleRedraw);
-
-    map.on('zoomstart', () => {
-      if (flowCanvasRef.current) flowCanvasRef.current.style.opacity = '0.25';
-    });
-    map.on('zoomend', () => {
-      if (flowCanvasRef.current) flowCanvasRef.current.style.opacity = '1';
-    });
 
     const emitBounds = (immediate = false) => {
       const m = mapRef.current;
@@ -532,9 +425,7 @@ export const StreetMapViewport: React.FC<StreetMapViewportProps> = ({
       baseTileRef.current = null;
       labelTileRef.current = null;
       floodCanvasRef.current = null;
-      flowCanvasRef.current = null;
       pinMarkerRef.current = null;
-      gaugeMarkersRef.current = { ocean: null, inner: null };
     };
   }, [repositionAndDrawOverlays]);
 
@@ -594,7 +485,7 @@ export const StreetMapViewport: React.FC<StreetMapViewportProps> = ({
     }
   }, [basemap, showLabels]);
 
-  // Redraw flood raster and flow arrows whenever simulation snapshot or visual layers update
+  // Redraw flood raster whenever simulation snapshot or visual layers update
   useEffect(() => {
     renderOffscreenFloodRaster();
     repositionAndDrawOverlays();
@@ -605,43 +496,9 @@ export const StreetMapViewport: React.FC<StreetMapViewportProps> = ({
     waterOpacity,
     showContours,
     showFloodEdge,
-    showFlowArrows,
     renderOffscreenFloodRaster,
     repositionAndDrawOverlays,
   ]);
-
-  // Render Ocean Ref & Harbor Probe rings in Hydrodynamic mode
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-
-    if (gaugeMarkersRef.current.ocean) map.removeLayer(gaugeMarkersRef.current.ocean);
-    if (gaugeMarkersRef.current.inner) map.removeLayer(gaugeMarkersRef.current.inner);
-    gaugeMarkersRef.current = { ocean: null, inner: null };
-
-    if (snapshot?.stats.mode === 'hydrodynamic' && dem.hasCoastline) {
-      const oceanLL = normToLatLon(dem.oceanRefNorm.x, dem.oceanRefNorm.y, dem.geoBounds);
-      const innerLL = normToLatLon(dem.innerProbeNorm.x, dem.innerProbeNorm.y, dem.geoBounds);
-
-      gaugeMarkersRef.current.ocean = L.circleMarker([oceanLL.lat, oceanLL.lon], {
-        radius: 5.5,
-        color: '#2563eb',
-        fillColor: '#60a5fa',
-        fillOpacity: 0.7,
-        weight: 2,
-        interactive: false,
-      }).addTo(map);
-
-      gaugeMarkersRef.current.inner = L.circleMarker([innerLL.lat, innerLL.lon], {
-        radius: 5.5,
-        color: '#0f766e',
-        fillColor: '#2dd4bf',
-        fillOpacity: 0.7,
-        weight: 2,
-        interactive: false,
-      }).addTo(map);
-    }
-  }, [dem, snapshot?.stats.mode]);
 
   // Render Pinned Street Probe marker
   useEffect(() => {

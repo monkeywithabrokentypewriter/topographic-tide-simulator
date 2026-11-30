@@ -451,6 +451,13 @@ input[type='range']::-moz-range-thumb {
   color: var(--text-secondary);
 }
 
+.row-label .sub-note {
+  font-style: normal;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
 .mini-segmented {
   display: inline-grid;
   grid-auto-flow: column;
@@ -460,6 +467,10 @@ input[type='range']::-moz-range-thumb {
   background: var(--bg-canvas);
   border: 1px solid var(--border-hairline);
   border-radius: 5px;
+}
+
+.mini-segmented.is-disabled {
+  opacity: 0.45;
 }
 
 .mini-segmented button {
@@ -472,6 +483,10 @@ input[type='range']::-moz-range-thumb {
   font-weight: 500;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
+}
+
+.mini-segmented button:disabled {
+  cursor: not-allowed;
 }
 
 .mini-segmented button.active {

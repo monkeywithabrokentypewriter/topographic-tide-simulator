@@ -20,7 +20,7 @@ export const INITIAL_METRO_VIEW = {
   lon: -74.01,
   spanKm: 44,
   zoom: 11,
-  moon1BaseAmplitudeM: 0.78,
+  moon1BaseAmplitudeM: 1.35,
 } as const;
 
 interface OpenMeteoPlace {
